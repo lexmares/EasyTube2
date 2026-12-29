@@ -157,7 +157,8 @@ QProgressBar::chunk {{
 }}
 
 QScrollArea {{ background: transparent; border: none; }}
-QWidget#queueContainer {{ background: transparent; }}
+QWidget#queueContainer, QWidget#settingsContent {{ background: transparent; }}
+QScrollArea#settingsScroll > QWidget > QWidget {{ background: transparent; }}
 QScrollBar:vertical {{
     background: transparent; width: 10px; margin: 2px;
 }}

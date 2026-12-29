@@ -3,12 +3,13 @@ from __future__ import annotations
 from dataclasses import replace
 
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
-    QGroupBox, QHBoxLayout, QLineEdit, QPushButton, QSlider, QLabel, QVBoxLayout,
-    QWidget,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QFrame,
+    QGroupBox, QHBoxLayout, QLineEdit, QPushButton, QScrollArea, QSlider, QLabel,
+    QVBoxLayout, QWidget,
 )
 from PySide6.QtCore import Qt
 
+from easytube.gui.sizing import available_screen_size, fit_size
 from easytube.core.config import (
     AUDIO_FORMATS, JS_RUNTIMES, VIDEO_CONTAINERS, VIDEO_HEIGHTS, Settings,
 )
@@ -45,7 +46,7 @@ class SettingsDialog(QDialog):
     def __init__(self, settings: Settings, parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle("Configuración")
-        self.setMinimumWidth(520)
+        self.setMinimumWidth(480)
         self._original = settings
 
         # --- Audio
@@ -137,10 +138,36 @@ class SettingsDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
 
-        layout = QVBoxLayout(self)
+        # Las opciones van dentro de un área con desplazamiento: en pantallas de poca
+        # altura aparece una barra y los botones Guardar/Cancelar siguen visibles abajo.
+        content = QWidget()
+        content.setObjectName("settingsContent")
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(0, 0, 8, 0)  # espacio para la barra
         for w in (audio_box, video_box, extras_box, behavior_box, dirs_box, adv_box):
-            layout.addWidget(w)
+            content_layout.addWidget(w)
+        content_layout.addStretch(1)
+
+        scroll = QScrollArea()
+        scroll.setObjectName("settingsScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(content)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(scroll, 1)
         layout.addWidget(buttons)
+
+        # Tamaño inicial: el que necesita el contenido, sin pasar del 85 % del alto
+        # de la pantalla. La ventana se puede agrandar o achicar libremente.
+        hint = content.sizeHint()
+        width, height = fit_size(max(560, hint.width() + 48),
+                                 hint.height() + buttons.sizeHint().height() + 48,
+                                 available_screen_size(self), max_w=0.95, max_h=0.85)
+        self.resize(width, height)
+        self.setMinimumHeight(min(320, height))
+        self.setSizeGripEnabled(True)
 
     def _update_quality_label(self, value: int) -> None:
         text = {0: "0 (la mejor)", 10: "10 (la menor)"}.get(value, str(value))

@@ -24,7 +24,10 @@ from easytube.gui.icon import app_icon
 from easytube.gui.notifier import Notifier
 from easytube.gui.settings_dialog import SettingsDialog
 from easytube.gui.tasks import run_in_background
-from easytube.gui.widgets import InfoBar, PreviewCard, QueueItemWidget, SegmentedControl, _repolish
+from easytube.gui.widgets import (
+    InfoBar, PreviewCard, QueueItemWidget, SegmentedControl, _repolish,
+)
+from easytube.gui.sizing import available_screen_size, fit_size
 from easytube.gui.worker import DownloadWorker, start_worker
 
 PREVIEW_DELAY_MS = 450
@@ -84,8 +87,11 @@ class MainWindow(QMainWindow):
 
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(app_icon())
-        self.resize(780, 760)
-        self.setMinimumSize(620, 560)
+        # Tamaño inicial según la pantalla: 780×760 si cabe; en laptops pequeñas,
+        # como máximo el 95 % del ancho y el 90 % del alto disponibles.
+        width, height = fit_size(780, 760, available_screen_size(self))
+        self.resize(width, height)
+        self.setMinimumSize(min(560, width), min(460, height))
         self.setAcceptDrops(True)  # arrastrar y soltar enlaces sobre la ventana
         self._build_menu()
         self._build_ui()

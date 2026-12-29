@@ -422,3 +422,4 @@ class InfoBar(QFrame):
         _repolish(self)
         self.label.setText(text)
         self.show()
+
