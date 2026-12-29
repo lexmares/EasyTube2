@@ -25,10 +25,19 @@ def bundled_bin_dir() -> Path | None:
     return folder if folder.is_dir() else None
 
 
+def _prepend_env(var: str, folder: Path) -> None:
+    current = os.environ.get(var, "")
+    if str(folder) not in current.split(os.pathsep):
+        os.environ[var] = str(folder) + (os.pathsep + current if current else "")
+
+
 def add_bundled_tools_to_path() -> Path | None:
     folder = bundled_bin_dir()
     if folder is not None:
-        current = os.environ.get("PATH", "")
-        if str(folder) not in current.split(os.pathsep):
-            os.environ["PATH"] = str(folder) + os.pathsep + current
+        _prepend_env("PATH", folder)
+        if sys.platform.startswith("linux"):
+            # ffmpeg/ffprobe usan bibliotecas compartidas (libavcodec.so.N…) que
+            # vienen en la misma carpeta. En Windows no hace falta: las DLL junto
+            # al .exe se encuentran solas.
+            _prepend_env("LD_LIBRARY_PATH", folder)
     return folder

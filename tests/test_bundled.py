@@ -38,3 +38,13 @@ def test_sin_empaquetar_no_toca_el_path(monkeypatch):
     before = os.environ["PATH"]
     assert bundled.add_bundled_tools_to_path() is None
     assert os.environ["PATH"] == before
+
+
+def test_en_linux_agrega_las_bibliotecas_de_ffmpeg(tmp_path, monkeypatch):
+    (tmp_path / "bin").mkdir()
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.delenv("LD_LIBRARY_PATH", raising=False)
+    bundled.add_bundled_tools_to_path()
+    assert os.environ["LD_LIBRARY_PATH"] == str(tmp_path / "bin")

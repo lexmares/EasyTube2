@@ -38,6 +38,23 @@ def run(report_path: str) -> int:
                 continue  # opcional
             lines.append(f"{'OK   ' if tool.found else 'FALTA'} {tool.name} {tool.version} {tool.path}")
             ok &= tool.found
+
+        # Que existan no basta: cada herramienta tiene que ejecutarse (por ejemplo,
+        # ffmpeg falla al arrancar si falta una de sus bibliotecas compartidas)
+        import shutil
+        import subprocess
+        for exe, args, expected in (("ffmpeg", ["-version"], "ffmpeg version"),
+                                    ("ffprobe", ["-version"], "ffprobe version"),
+                                    ("deno", ["--version"], "deno")):
+            path = shutil.which(exe)
+            try:
+                run = subprocess.run([path, *args], capture_output=True, text=True, timeout=30)
+                works = run.returncode == 0 and expected in run.stdout
+                detail = (run.stdout or run.stderr).strip().splitlines()[:1]
+            except Exception as exc:  # noqa: BLE001
+                works, detail = False, [str(exc)]
+            lines.append(f"{'EJECUTA' if works else 'FALLA  '} {exe}: {' '.join(detail)}")
+            ok &= works
         del app
     except Exception:
         ok = False

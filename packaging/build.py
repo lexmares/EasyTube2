@@ -21,11 +21,13 @@ from __future__ import annotations
 import argparse
 import os
 import platform
+import re
 import shutil
 import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -40,9 +42,15 @@ WINDOWS = sys.platform == "win32"
 LINUX = sys.platform.startswith("linux")
 EXE = ".exe" if WINDOWS else ""
 
+# Compilaciones "compartidas" y LGPL de FFmpeg:
+# - compartidas: ffmpeg y ffprobe son ejecutables pequeños que usan las mismas
+#   bibliotecas (libavcodec, libavformat…). En las estáticas, cada uno traía su
+#   propia copia completa de todo.
+# - LGPL: sin codificadores de video GPL (x264/x265), que EasyTube no usa porque
+#   nunca recodifica video. Sí trae opus, mp3 (lame), aac, flac y mjpeg.
 FFMPEG_URLS = {
-    "win": "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip",
-    "linux": "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz",
+    "win": "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl-shared.zip",
+    "linux": "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-lgpl-shared.tar.xz",
 }
 APPIMAGETOOL_URL = ("https://github.com/AppImage/appimagetool/releases/download/continuous/"
                     "appimagetool-x86_64.AppImage")
@@ -120,34 +128,51 @@ def get_ffmpeg(tools: Path, ffmpeg_dir: str | None) -> None:
         fail("Solo hay descarga automática de FFmpeg para Windows y Linux x86_64. Usa --ffmpeg-dir.")
     url = FFMPEG_URLS[key]
     archive = download(url, CACHE / url.rsplit("/", 1)[-1])
-
-    print("   extrayendo ffmpeg y ffprobe")
-    if archive.suffix == ".zip":
-        with zipfile.ZipFile(archive) as zf:
-            for member in zf.namelist():
-                if member.endswith(tuple(f"/bin/{n}" for n in names)):
-                    (tools / Path(member).name).write_bytes(zf.read(member))
-    else:
-        with tarfile.open(archive) as tf:
-            for member in tf.getmembers():
-                if member.name.endswith(tuple(f"/bin/{n}" for n in names)):
-                    (tools / Path(member.name).name).write_bytes(tf.extractfile(member).read())
+    print("   extrayendo ffmpeg, ffprobe y sus bibliotecas")
+    extract_ffmpeg(archive, tools, names)
     for name in names:
         if not (tools / name).exists():
             fail(f"El archivo descargado no contenía {name}")
         make_executable(tools / name)
 
 
+# Windows: avcodec-62.dll, swscale-9.dll…   Linux: libavcodec.so.62 (nombre de la biblioteca)
+_LIB_PATTERN = re.compile(r"(\.dll$)|(^lib[\w.+-]+\.so\.\d+$)")
+
+
+def extract_ffmpeg(archive: Path, tools: Path, names: list[str]) -> None:
+    """Copia ffmpeg, ffprobe y las bibliotecas compartidas a la carpeta de herramientas.
+
+    En Linux el archivo trae enlaces simbólicos (libavcodec.so.62 -> libavcodec.so.62.3.100):
+    se copia el contenido real con el nombre que el programa busca (libavcodec.so.62).
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        if archive.suffix == ".zip":
+            with zipfile.ZipFile(archive) as zf:
+                zf.extractall(tmp)
+        else:
+            with tarfile.open(archive) as tf:
+                tf.extractall(tmp, filter="data")
+        for path in tmp.rglob("*"):
+            if path.parent.name not in ("bin", "lib") or path.is_dir():
+                continue
+            if path.name in names or _LIB_PATTERN.search(path.name):
+                shutil.copy2(path, tools / path.name, follow_symlinks=True)
+
+
 def prepare_tools(ffmpeg_dir: str | None) -> Path:
-    tools = CACHE / f"tools-{sys.platform}"
+    tools = CACHE / f"tools-{sys.platform}-lgpl-shared"
     tools.mkdir(parents=True, exist_ok=True)
     step("Preparando FFmpeg, ffprobe y Deno")
     get_ffmpeg(tools, ffmpeg_dir)
     deno = find_deno()
     shutil.copy2(deno, tools / f"deno{EXE}")
     make_executable(tools / f"deno{EXE}")
-    for f in sorted(tools.iterdir()):
-        print(f"   {f.name:12s} {f.stat().st_size >> 20:4d} MB")
+    files = sorted(tools.iterdir())
+    for f in files:
+        print(f"   {f.name:24s} {f.stat().st_size / 2**20:6.1f} MB")
+    print(f"   {'total':24s} {sum(f.stat().st_size for f in files) / 2**20:6.1f} MB")
     return tools
 
 
@@ -166,6 +191,31 @@ def run_pyinstaller(tools: Path) -> Path:
     if not (app_dir / f"EasyTube{EXE}").exists():
         fail("PyInstaller terminó pero no generó EasyTube" + EXE)
     return app_dir
+
+
+def size_report(app_dir: Path) -> None:
+    """Muestra qué ocupa espacio dentro del ejecutable (para seguir recortando)."""
+    step("Reporte de tamaño")
+    files = [f for f in app_dir.rglob("*") if f.is_file() and not f.is_symlink()]
+    groups: dict[str, int] = {}
+    for f in files:
+        rel = f.relative_to(app_dir).as_posix()
+        if "/bin/" in f"/{rel}":
+            key = "Herramientas (FFmpeg, Deno)"
+        elif "PySide6" in rel or "/Qt" in rel or rel.split("/")[-1].startswith(("libQt", "Qt6", "libicu")):
+            key = "Qt / PySide6"
+        elif "yt_dlp" in rel:
+            key = "yt-dlp"
+        else:
+            key = "Python y otras bibliotecas"
+        groups[key] = groups.get(key, 0) + f.stat().st_size
+    total = sum(groups.values())
+    for key, size in sorted(groups.items(), key=lambda kv: -kv[1]):
+        print(f"   {key:30s} {size / 2**20:7.1f} MB  ({size * 100 // max(total, 1)}%)")
+    print(f"   {'TOTAL':30s} {total / 2**20:7.1f} MB")
+    print("\n   Los 25 archivos más grandes:")
+    for f in sorted(files, key=lambda f: -f.stat().st_size)[:25]:
+        print(f"   {f.stat().st_size / 2**20:7.1f} MB  {f.relative_to(app_dir).as_posix()}")
 
 
 def smoke_test(app_dir: Path) -> None:
@@ -273,6 +323,7 @@ def main() -> None:
     print(f"EasyTube {version} — build para {platform.system()} {platform.machine()}")
     tools = prepare_tools(args.ffmpeg_dir)
     app_dir = run_pyinstaller(tools)
+    size_report(app_dir)
     if not args.skip_smoke_test:
         smoke_test(app_dir)
 

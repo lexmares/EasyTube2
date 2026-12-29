@@ -121,7 +121,7 @@ pip install -e ".[build]"
 python packaging/build.py
 ```
 
-El script descarga una vez FFmpeg estático y la herramienta `appimagetool`
+El script descarga una vez FFmpeg (compilación compartida LGPL) y la herramienta `appimagetool`
 (Linux), los guarda en `packaging/.cache/`, ejecuta PyInstaller, hace una
 prueba rápida del ejecutable y deja todo en `dist/`. En Windows, el instalador
 requiere [Inno Setup 6](https://jrsoftware.org/isdl.php)
@@ -139,7 +139,7 @@ Opciones: `--ffmpeg-dir CARPETA` (usar tu propio FFmpeg), `--skip-package`
 - En la versión empaquetada, yt-dlp viene incluido y **no se actualiza desde la
   app**: para tener una versión nueva de yt-dlp se genera una nueva versión de
   EasyTube (con GitHub Actions basta con crear otra etiqueta).
-- Los ejecutables incluyen FFmpeg (licencia GPL) y Deno (licencia MIT) como
+- Los ejecutables incluyen FFmpeg (compilación LGPL compartida) y Deno (licencia MIT) como
   programas aparte.
 
 ## Configuración
