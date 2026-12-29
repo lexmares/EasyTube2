@@ -55,8 +55,8 @@ También puedes indicar la ruta de `ffmpeg` en *Archivo → Configuración*.
 ## Instalación
 
 ```bash
-git clone https://github.com/lexmares/EasyTube.git
-cd EasyTube
+git clone https://github.com/lexmares/EasyTube2.git
+cd EasyTube2
 
 python -m venv .venv
 # Linux:
