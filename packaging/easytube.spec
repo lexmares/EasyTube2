@@ -39,13 +39,32 @@ a = Analysis(
 )
 
 
+# Módulos de Qt que EasyTube no usa. Se cuelan porque algunos plugins los
+# piden: el teclado virtual (necesita Qt Quick y QML) y el lector de PDF.
+_QT_UNUSED = ("qt6quick", "qt6qml", "qt6virtualkeyboard", "qt6pdf",
+              "virtualkeyboard", "imageformats/libqpdf", "imageformats/qpdf")
+
+# Linux: plugin de tema GTK y la cadena de bibliotecas GTK que arrastra.
+# La app usa su propio tema (Fusion oscuro), así que no hace falta, y meter
+# las bibliotecas GTK de la distro del build puede chocar con las de otra distro.
+_GTK = ("platformthemes/libqgtk3", "libgtk-3", "libgdk-3", "libatk-1.0", "libatk-bridge-2.0",
+        "libatspi", "libpango-1.0", "libpangocairo-1.0", "libpangoft2-1.0", "libcairo",
+        "libgdk_pixbuf", "libepoxy", "libthai", "libdatrie", "libfribidi", "libgraphite2",
+        "libpixman", "libharfbuzz")
+
+
 def _needed(dest: str) -> bool:
     """Descarta archivos que la app nunca usa."""
     d = dest.replace("\\", "/").lower()
+    name = d.rsplit("/", 1)[-1]
     if "/translations/" in d or d.endswith(".qm"):
         return False  # traducciones de Qt: EasyTube no carga ninguna
-    if d.endswith("opengl32sw.dll"):
+    if name == "opengl32sw.dll":
         return False  # OpenGL por software (Windows): una app de widgets no lo necesita
+    if any(part in d for part in _QT_UNUSED):
+        return False
+    if not WINDOWS and any(d.endswith(p + ".so") or name.startswith(p) or p in d for p in _GTK):
+        return False
     return True
 
 

@@ -46,11 +46,13 @@ jobs:
         if: runner.os == 'Windows'
         run: choco install innosetup --no-progress -y
 
-      - name: Bibliotecas para la prueba rápida de Qt
+      - name: Bibliotecas para la prueba rápida de Qt (pantalla virtual X11)
         if: runner.os == 'Linux'
         run: >
           sudo apt-get update && sudo apt-get install -y
-          libegl1 libgl1 libglib2.0-0 libfontconfig1 libxkbcommon0 libdbus-1-3 file
+          xvfb libegl1 libgl1 libglib2.0-0 libfontconfig1 libdbus-1-3 file
+          libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0
+          libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0
 
       - name: Instalar EasyTube y PyInstaller
         run: |

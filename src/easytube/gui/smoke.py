@@ -55,6 +55,22 @@ def run(report_path: str) -> int:
                 works, detail = False, [str(exc)]
             lines.append(f"{'EJECUTA' if works else 'FALLA  '} {exe}: {' '.join(detail)}")
             ok &= works
+        # Qt debe poder leer las miniaturas (YouTube las entrega en JPEG o WebP)
+        from PySide6.QtGui import QImageReader
+        formats = {f.data().decode() for f in QImageReader.supportedImageFormats()}
+        missing = {"jpeg", "png", "webp"} - formats
+        lines.append(f"{'OK   ' if not missing else 'FALTA'} formatos de imagen: "
+                     + (", ".join(sorted(missing)) if missing else "jpeg, png, webp"))
+        ok &= not missing
+
+        # Abrir y cerrar una ventana de verdad (en Linux, en una pantalla virtual)
+        from PySide6.QtWidgets import QLabel
+        win = QLabel("EasyTube")
+        win.resize(320, 120)
+        win.show()
+        app.processEvents()
+        lines.append(f"OK    ventana mostrada (plataforma Qt: {app.platformName()})")
+        win.close()
         del app
     except Exception:
         ok = False

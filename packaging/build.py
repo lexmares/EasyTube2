@@ -224,10 +224,16 @@ def smoke_test(app_dir: Path) -> None:
     report = BUILD / "smoke-test.txt"
     report.parent.mkdir(parents=True, exist_ok=True)
     report.unlink(missing_ok=True)
-    env = os.environ | {"QT_QPA_PLATFORM": "offscreen", "EASYTUBE_SMOKE_TEST": str(report)}
+    cmd = [str(app_dir / f"EasyTube{EXE}")]
+    env = os.environ | {"EASYTUBE_SMOKE_TEST": str(report)}
+    if LINUX and shutil.which("xvfb-run"):
+        # Pantalla virtual: prueba el plugin real de X11 (xcb), como en un escritorio
+        cmd = ["xvfb-run", "-a", *cmd]
+        env["QT_QPA_PLATFORM"] = "xcb"
+    else:
+        env["QT_QPA_PLATFORM"] = "offscreen"
     try:
-        result = subprocess.run([str(app_dir / f"EasyTube{EXE}")], env=env, timeout=120,
-                                capture_output=True, text=True)
+        result = subprocess.run(cmd, env=env, timeout=120, capture_output=True, text=True)
     except subprocess.TimeoutExpired:
         fail("El ejecutable no terminó la prueba rápida en 120 s")
     print(report.read_text(encoding="utf-8").rstrip() if report.exists() else "(sin reporte)")
