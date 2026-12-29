@@ -20,3 +20,7 @@ dist/
 
 # Build del ejecutable
 packaging/.cache/
+
+# Reportes sacados de los logs del build
+reporte_tamano.txt
+error_build.txt
