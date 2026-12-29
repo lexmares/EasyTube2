@@ -203,9 +203,11 @@ def find_iscc() -> str | None:
 def package_windows(app_dir: Path, version: str) -> list[Path]:
     outputs = []
     step("Creando versión portable (.zip)")
-    portable = DIST / f"EasyTube-{version}-windows-portable"
-    shutil.make_archive(str(portable), "zip", root_dir=DIST, base_dir="EasyTube")
-    outputs.append(portable.with_suffix(".zip"))
+    # make_archive devuelve la ruta real. No usar with_suffix(): los puntos de la
+    # versión ("2.0.0") harían que Python tome ".0-windows-portable" como extensión.
+    portable = shutil.make_archive(str(DIST / f"EasyTube-{version}-windows-portable"), "zip",
+                                   root_dir=DIST, base_dir="EasyTube")
+    outputs.append(Path(portable))
 
     step("Creando instalador con Inno Setup")
     iscc = find_iscc()
@@ -224,9 +226,9 @@ def package_windows(app_dir: Path, version: str) -> list[Path]:
 def package_linux(app_dir: Path, version: str) -> list[Path]:
     outputs = []
     step("Creando versión portable (.tar.gz)")
-    portable = DIST / f"EasyTube-{version}-linux-x86_64"
-    shutil.make_archive(str(portable), "gztar", root_dir=DIST, base_dir="EasyTube")
-    outputs.append(portable.with_suffix(".tar.gz"))
+    portable = shutil.make_archive(str(DIST / f"EasyTube-{version}-linux-x86_64"), "gztar",
+                                   root_dir=DIST, base_dir="EasyTube")
+    outputs.append(Path(portable))
 
     step("Creando AppImage")
     appdir = BUILD / "EasyTube.AppDir"
@@ -280,6 +282,9 @@ def main() -> None:
 
     step("Listo")
     for path in outputs:
+        if not path.exists():
+            print(f"   (no se generó) {path.name}")
+            continue
         size = (sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
                 if path.is_dir() else path.stat().st_size)
         print(f"   {path.relative_to(ROOT)}  ({size >> 20} MB)")
