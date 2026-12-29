@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "easytube"
+version = "2.0.0"
+description = "Descargador de música y video con interfaz gráfica, basado en yt-dlp"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    # [default] trae yt-dlp-ejs, mutagen, certifi, etc.
+    # [deno] instala el runtime de JavaScript Deno dentro del entorno virtual
+    "yt-dlp[default,deno]>=2026.8.19",
+    "PySide6>=6.10",
+    "platformdirs>=4.3",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+# Para generar el ejecutable: pip install -e ".[build]" y python packaging/build.py
+build = ["pyinstaller>=6.11"]
+
+# gui-scripts: en Windows crea un ejecutable que NO abre ventana de consola
+[project.gui-scripts]
+easytube = "easytube.gui.app:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

@@ -1,0 +1,166 @@
+from __future__ import annotations
+
+from dataclasses import replace
+
+from PySide6.QtWidgets import (
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
+    QGroupBox, QHBoxLayout, QLineEdit, QPushButton, QSlider, QLabel, QVBoxLayout,
+    QWidget,
+)
+from PySide6.QtCore import Qt
+
+from easytube.core.config import (
+    AUDIO_FORMATS, JS_RUNTIMES, VIDEO_CONTAINERS, VIDEO_HEIGHTS, Settings,
+)
+
+_JS_LABELS = {"auto": "Automático (Deno, luego Node)", "deno": "Solo Deno", "node": "Solo Node.js"}
+
+
+class _PathPicker(QWidget):
+    def __init__(self, value: str, pick_file: bool = False, placeholder: str = ""):
+        super().__init__()
+        self.edit = QLineEdit(value)
+        self.edit.setPlaceholderText(placeholder)
+        button = QPushButton("Examinar…")
+        button.clicked.connect(self._browse)
+        self._pick_file = pick_file
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.edit, 1)
+        layout.addWidget(button)
+
+    def _browse(self) -> None:
+        if self._pick_file:
+            path, _ = QFileDialog.getOpenFileName(self, "Selecciona el ejecutable", self.edit.text())
+        else:
+            path = QFileDialog.getExistingDirectory(self, "Selecciona una carpeta", self.edit.text())
+        if path:
+            self.edit.setText(path)
+
+    def value(self) -> str:
+        return self.edit.text().strip()
+
+
+class SettingsDialog(QDialog):
+    def __init__(self, settings: Settings, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setWindowTitle("Configuración")
+        self.setMinimumWidth(520)
+        self._original = settings
+
+        # --- Audio
+        self.audio_format = QComboBox()
+        self.audio_format.addItems([f.upper() for f in AUDIO_FORMATS])
+        self.audio_format.setCurrentIndex(AUDIO_FORMATS.index(settings.audio_format))
+
+        self.audio_quality = QSlider(Qt.Orientation.Horizontal)
+        self.audio_quality.setRange(0, 10)
+        self.audio_quality.setInvertedAppearance(True)  # derecha = mejor
+        self.audio_quality.setValue(settings.audio_quality)
+        self.quality_label = QLabel()
+        self.audio_quality.valueChanged.connect(self._update_quality_label)
+        self._update_quality_label(settings.audio_quality)
+        quality_row = QWidget()
+        q = QHBoxLayout(quality_row)
+        q.setContentsMargins(0, 0, 0, 0)
+        q.addWidget(self.audio_quality, 1)
+        q.addWidget(self.quality_label)
+
+        audio_box = QGroupBox("Audio")
+        f = QFormLayout(audio_box)
+        f.addRow("Formato:", self.audio_format)
+        f.addRow("Calidad:", quality_row)
+
+        # --- Video
+        self.video_height = QComboBox()
+        self.video_height.addItems([f"{h}p" for h in VIDEO_HEIGHTS])
+        self.video_height.setCurrentIndex(VIDEO_HEIGHTS.index(settings.video_max_height))
+        self.video_container = QComboBox()
+        self.video_container.addItems([c.upper() for c in VIDEO_CONTAINERS])
+        self.video_container.setCurrentIndex(VIDEO_CONTAINERS.index(settings.video_container))
+
+        video_box = QGroupBox("Video")
+        f = QFormLayout(video_box)
+        f.addRow("Resolución máxima:", self.video_height)
+        f.addRow("Contenedor:", self.video_container)
+
+        # --- Extras
+        self.embed_thumbnail = QCheckBox("Incrustar portada / miniatura")
+        self.embed_thumbnail.setChecked(settings.embed_thumbnail)
+        self.add_metadata = QCheckBox("Agregar metadatos (título, artista, álbum…)")
+        self.add_metadata.setChecked(settings.add_metadata)
+        self.square_cover = QCheckBox("Portada cuadrada en música (recorta el centro, sin perder calidad)")
+        self.square_cover.setChecked(settings.square_cover)
+        self.square_cover.setEnabled(settings.embed_thumbnail)
+        self.embed_thumbnail.toggled.connect(self.square_cover.setEnabled)
+        extras_box = QGroupBox("Extras")
+        v = QVBoxLayout(extras_box)
+        v.addWidget(self.embed_thumbnail)
+        v.addWidget(self.square_cover)
+        v.addWidget(self.add_metadata)
+
+        # --- Comportamiento
+        self.check_updates = QCheckBox("Avisar cuando haya una versión nueva de yt-dlp")
+        self.check_updates.setChecked(settings.check_updates)
+        self.notifications = QCheckBox("Notificación del sistema al terminar (si la ventana no está al frente)")
+        self.notifications.setChecked(settings.notifications)
+        self.clipboard_watch = QCheckBox("Ofrecer pegar enlaces copiados al volver a la ventana")
+        self.clipboard_watch.setChecked(settings.clipboard_watch)
+        behavior_box = QGroupBox("Comportamiento")
+        v = QVBoxLayout(behavior_box)
+        v.addWidget(self.check_updates)
+        v.addWidget(self.notifications)
+        v.addWidget(self.clipboard_watch)
+
+        # --- Carpetas
+        self.music_dir = _PathPicker(settings.music_dir)
+        self.video_dir = _PathPicker(settings.video_dir)
+        dirs_box = QGroupBox("Carpetas de destino")
+        f = QFormLayout(dirs_box)
+        f.addRow("Música:", self.music_dir)
+        f.addRow("Videos:", self.video_dir)
+
+        # --- Avanzado
+        self.js_runtime = QComboBox()
+        for key in JS_RUNTIMES:
+            self.js_runtime.addItem(_JS_LABELS[key], key)
+        self.js_runtime.setCurrentIndex(JS_RUNTIMES.index(settings.js_runtime))
+        self.ffmpeg = _PathPicker(settings.ffmpeg_location, pick_file=True,
+                                  placeholder="Vacío = buscar en el PATH")
+        adv_box = QGroupBox("Avanzado")
+        f = QFormLayout(adv_box)
+        f.addRow("Runtime de JavaScript:", self.js_runtime)
+        f.addRow("FFmpeg:", self.ffmpeg)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+
+        layout = QVBoxLayout(self)
+        for w in (audio_box, video_box, extras_box, behavior_box, dirs_box, adv_box):
+            layout.addWidget(w)
+        layout.addWidget(buttons)
+
+    def _update_quality_label(self, value: int) -> None:
+        text = {0: "0 (la mejor)", 10: "10 (la menor)"}.get(value, str(value))
+        self.quality_label.setText(text)
+
+    def result_settings(self) -> Settings:
+        return replace(
+            self._original,
+            audio_format=AUDIO_FORMATS[self.audio_format.currentIndex()],
+            audio_quality=self.audio_quality.value(),
+            video_max_height=VIDEO_HEIGHTS[self.video_height.currentIndex()],
+            video_container=VIDEO_CONTAINERS[self.video_container.currentIndex()],
+            embed_thumbnail=self.embed_thumbnail.isChecked(),
+            add_metadata=self.add_metadata.isChecked(),
+            square_cover=self.square_cover.isChecked(),
+            check_updates=self.check_updates.isChecked(),
+            notifications=self.notifications.isChecked(),
+            clipboard_watch=self.clipboard_watch.isChecked(),
+            music_dir=self.music_dir.value() or self._original.music_dir,
+            video_dir=self.video_dir.value() or self._original.video_dir,
+            js_runtime=self.js_runtime.currentData(),
+            ffmpeg_location=self.ffmpeg.value(),
+        ).validated()

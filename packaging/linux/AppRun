@@ -1,0 +1,4 @@
+#!/bin/sh
+# Punto de entrada del AppImage: ejecuta el binario de PyInstaller.
+HERE="$(dirname "$(readlink -f "$0")")"
+exec "$HERE/usr/lib/easytube/EasyTube" "$@"

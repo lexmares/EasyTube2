@@ -1,0 +1,48 @@
+"""Prueba rápida del ejecutable empaquetado (la usa packaging/build.py).
+
+Se activa con EASYTUBE_SMOKE_TEST=<archivo>. No abre ventanas ni toca la
+configuración de la usuaria: importa todo lo necesario, revisa que FFmpeg y
+Deno vengan incluidos y escribe el resultado en el archivo indicado
+(un ejecutable sin consola de Windows no tiene salida estándar).
+"""
+
+from __future__ import annotations
+
+import sys
+import traceback
+
+
+def run(report_path: str) -> int:
+    lines, ok = [], True
+    try:
+        from PySide6.QtWidgets import QApplication
+
+        import mutagen  # noqa: F401
+        import yt_dlp
+        import yt_dlp_ejs  # noqa: F401
+
+        from easytube import __version__
+        from easytube.core.bundled import bundled_bin_dir
+        from easytube.core.system_check import get_system_status
+        from easytube.gui import main_window  # noqa: F401  (importa toda la interfaz)
+        from easytube.gui.icon import render_icon
+
+        app = QApplication.instance() or QApplication(sys.argv)
+        lines.append(f"EasyTube {__version__} · yt-dlp {yt_dlp.version.__version__}")
+        lines.append(f"bin incluido: {bundled_bin_dir()}")
+        if render_icon(64).isNull():
+            ok = False
+            lines.append("FALLA: no se pudo dibujar el ícono")
+        for tool in get_system_status().tools:
+            if tool.name == "Node.js":
+                continue  # opcional
+            lines.append(f"{'OK   ' if tool.found else 'FALTA'} {tool.name} {tool.version} {tool.path}")
+            ok &= tool.found
+        del app
+    except Exception:
+        ok = False
+        lines.append(traceback.format_exc())
+    lines.append("RESULTADO: " + ("correcto" if ok else "con fallas"))
+    with open(report_path, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+    return 0 if ok else 1

@@ -1,0 +1,22 @@
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+
+# Archivos descargados por accidente dentro del proyecto
+*.webm
+*.webp
+*.mp3
+*.mp4
+*.mkv
+*.m4a
+*.opus
+*.flac
+*.wav
+*.part
+
+# Build del ejecutable
+packaging/.cache/

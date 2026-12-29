@@ -1,0 +1,87 @@
+# Genera los ejecutables de EasyTube para Windows y Linux.
+#
+# - Manual: pestaña "Actions" -> "Build" -> "Run workflow". Los archivos quedan
+#   como "artifacts" en la ejecución (se descargan desde esa página).
+# - Release: al subir una etiqueta que empiece con "v" (por ejemplo v2.0.0) se
+#   crea una Release de GitHub con el instalador, el AppImage y las portables.
+#     git tag v2.0.0 && git push origin v2.0.0
+
+name: Build
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Instalar FFmpeg (para las pruebas)
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Instalar EasyTube
+        run: pip install -e ".[dev]"
+      - name: Pruebas
+        run: pytest -q
+
+  build:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        # ubuntu-22.04 (glibc 2.35) para que el AppImage funcione en más distros
+        os: [windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Instalar Inno Setup
+        if: runner.os == 'Windows'
+        run: choco install innosetup --no-progress -y
+
+      - name: Bibliotecas para la prueba rápida de Qt
+        if: runner.os == 'Linux'
+        run: >
+          sudo apt-get update && sudo apt-get install -y
+          libegl1 libgl1 libglib2.0-0 libfontconfig1 libxkbcommon0 libdbus-1-3 file
+
+      - name: Instalar EasyTube y PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[build]"
+
+      - name: Generar ejecutable
+        run: python packaging/build.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyTube-${{ runner.os }}
+          path: |
+            dist/EasyTube-*.exe
+            dist/EasyTube-*.zip
+            dist/EasyTube-*.AppImage
+            dist/EasyTube-*.tar.gz
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          generate_release_notes: true

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=EasyTube
+GenericName=Descargador de música y videos
+Comment=Descarga música y videos con yt-dlp
+Exec=EasyTube
+Icon=easytube
+Terminal=false
+Categories=AudioVideo;Network;
+Keywords=youtube;música;video;descargar;yt-dlp;
