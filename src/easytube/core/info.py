@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import yt_dlp
 from yt_dlp.utils import DownloadError
@@ -19,6 +19,14 @@ class InfoError(Exception):
 
 
 @dataclass
+class PlaylistEntry:
+    index: int  # posición en la playlist (1, 2, 3…), la que usa playlist_items
+    title: str
+    duration: int | None = None
+    uploader: str = ""
+
+
+@dataclass
 class MediaInfo:
     url: str
     title: str
@@ -27,6 +35,7 @@ class MediaInfo:
     thumbnail_url: str = ""
     is_playlist: bool = False
     entry_count: int | None = None
+    entries: list[PlaylistEntry] = field(default_factory=list)
 
     @property
     def subtitle(self) -> str:
@@ -102,7 +111,9 @@ def fetch_info(url: str, settings: Settings, mode: Mode, extra_opts: dict | None
                         else "No se encontró información.")
 
     is_playlist = data.get("_type") == "playlist"
-    entries = [e for e in (data.get("entries") or []) if e] if is_playlist else []
+    # Se numera sobre la lista original: un elemento vacío (video borrado) no corre los números
+    numbered = [(i, e) for i, e in enumerate(data.get("entries") or [], start=1) if e] if is_playlist else []
+    entries = [e for _, e in numbered]
     thumbnail = _pick_thumbnail(data)
     if not thumbnail and entries:
         thumbnail = _pick_thumbnail(entries[0])
@@ -116,6 +127,15 @@ def fetch_info(url: str, settings: Settings, mode: Mode, extra_opts: dict | None
         thumbnail_url=thumbnail,
         is_playlist=is_playlist,
         entry_count=data.get("playlist_count") or (len(entries) if is_playlist else None),
+        entries=[
+            PlaylistEntry(
+                index=i,
+                title=e.get("title") or e.get("id") or f"Elemento {i}",
+                duration=e.get("duration"),
+                uploader=e.get("uploader") or e.get("channel") or "",
+            )
+            for i, e in numbered
+        ],
     )
 
 

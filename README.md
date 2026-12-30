@@ -11,6 +11,15 @@ librería de Python. Funciona en **Windows** y **Linux**.
   cada elemento se puede cancelar, quitar, reintentar o abrir en su carpeta.
 - Descarga de **canciones**, **álbumes / playlists de música**, **videos** y
   **playlists de videos**.
+- **Sincronizar playlists** («Solo lo nuevo»): al volver a descargar una playlist
+  solo se bajan los elementos nuevos. Cada playlist lleva su propio registro.
+- **Elegir qué elementos** de una playlist o álbum descargar (el número de pista
+  del álbum se conserva).
+- **Normalizar el volumen** de la música a -14 LUFS (opcional).
+- **SponsorBlock** (opcional): quita patrocinios, autopromoción y, en música,
+  las partes sin música. Solo YouTube.
+- **Historial de descargas** (*Archivo → Historial*, `Ctrl+H`): buscar, abrir la
+  carpeta y volver a descargar.
 - Tema oscuro propio, igual en Windows y Linux.
 - Audio en OPUS, MP3, M4A, FLAC o WAV, con calidad ajustable.
 - Video hasta 480p–2160p en MP4, MKV o WEBM.
@@ -168,8 +177,10 @@ Se guarda automáticamente en:
 
 Si el archivo se daña, se respalda como `settings.json.bak` y se crea uno nuevo.
 
-La cola guardada vive en `~/.local/share/EasyTube/queue.json` (Linux) o
-`%LOCALAPPDATA%\EasyTube\queue.json` (Windows).
+La cola guardada (`queue.json`), el historial (`history.json`) y los registros de
+sincronización de cada playlist (`archives/`) viven en `~/.local/share/EasyTube/`
+(Linux) o `%LOCALAPPDATA%\EasyTube\` (Windows). Para que una playlist se vuelva a
+descargar completa: *Historial → Reiniciar sincronización*.
 
 ## Estructura
 
@@ -185,6 +196,9 @@ src/easytube/
 │   ├── updater.py        # versión nueva de yt-dlp en PyPI (versión con Python)
 │   ├── app_updater.py    # versión nueva de EasyTube en GitHub (versión empaquetada)
 │   ├── square_cover.py   # postprocesador: portada cuadrada para música
+│   ├── normalize.py      # postprocesador: volumen parejo (loudnorm)
+│   ├── sync.py           # sincronizar playlists y selección de elementos
+│   ├── history.py        # historial de descargas
 │   └── system_check.py   # FFmpeg, Deno, Node, versiones
 └── gui/                  # PySide6
     ├── app.py            # punto de entrada
@@ -195,6 +209,8 @@ src/easytube/
     ├── tasks.py          # tareas cortas en segundo plano
     ├── icon.py           # ícono de la app (dibujado con QPainter)
     ├── notifier.py       # notificaciones del sistema
+    ├── selection_dialog.py  # elegir elementos de una playlist
+    ├── history_dialog.py    # ventana del historial
     └── worker.py         # QThread que ejecuta el Downloader
 packaging/                # ejecutable: PyInstaller, Inno Setup, AppImage
 ├── build.py              # script de construcción

@@ -73,7 +73,18 @@ def wants_square_cover(settings: Settings, mode: Mode) -> bool:
             and settings.audio_format in _THUMB_AUDIO)
 
 
-def build_options(settings: Settings, mode: Mode) -> dict:
+# SponsorBlock: categorías que se quitan. En música también las partes sin música
+# (intros habladas, escenas de videoclip); en video se respetan intro y créditos.
+SPONSORBLOCK_VIDEO = ("sponsor", "selfpromo", "interaction")
+SPONSORBLOCK_MUSIC = (*SPONSORBLOCK_VIDEO, "music_offtopic")
+
+
+def wants_normalize(settings: Settings, mode: Mode) -> bool:
+    return settings.normalize_audio and not mode.is_video
+
+
+def build_options(settings: Settings, mode: Mode, *, playlist_items: str = "",
+                  download_archive: str | None = None) -> dict:
     opts: dict = {
         "noplaylist": not mode.is_playlist,
         # En playlists, un video borrado o privado no detiene todo lo demás
@@ -87,6 +98,10 @@ def build_options(settings: Settings, mode: Mode) -> dict:
 
     if settings.ffmpeg_location:
         opts["ffmpeg_location"] = settings.ffmpeg_location
+    if playlist_items and mode.is_playlist:
+        opts["playlist_items"] = playlist_items  # solo los elementos elegidos
+    if download_archive and mode.is_playlist:
+        opts["download_archive"] = download_archive  # sincronizar: omitir lo ya descargado
 
     if mode.is_video:
         h = settings.video_max_height
@@ -126,6 +141,17 @@ def build_options(settings: Settings, mode: Mode) -> dict:
                 "%(track_number,playlist_index)s",
                 r"(?P<track_number>\d+)",
             )],
+        })
+
+    # SponsorBlock: un paso consulta los segmentos y ModifyChapters los recorta.
+    # ModifyChapters debe ir antes de FFmpegMetadata (mismo orden que el CLI).
+    if settings.sponsorblock:
+        categories = set(SPONSORBLOCK_VIDEO if mode.is_video else SPONSORBLOCK_MUSIC)
+        opts["postprocessors"].append({
+            "key": "SponsorBlock", "categories": categories, "when": "after_filter",
+        })
+        opts["postprocessors"].append({
+            "key": "ModifyChapters", "remove_sponsor_segments": categories,
         })
 
     # FFmpegMetadata va después de la conversión de audio (igual que en el CLI)

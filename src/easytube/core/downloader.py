@@ -19,7 +19,8 @@ import yt_dlp
 from yt_dlp.utils import DownloadCancelled, DownloadError
 
 from easytube.core.config import Settings
-from easytube.core.options import Mode, build_options, wants_square_cover
+from easytube.core.normalize import NormalizeAudioPP
+from easytube.core.options import Mode, build_options, wants_normalize, wants_square_cover
 from easytube.core.square_cover import SquareCoverPP
 
 
@@ -41,6 +42,7 @@ class Progress:
 class DownloadResult:
     success: bool
     cancelled: bool = False
+    skipped: int = 0  # elementos omitidos porque ya se habían descargado (sincronización)
     message: str = ""
     files: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
@@ -53,9 +55,10 @@ LogCallback = Callable[[str, str], None]  # (nivel, mensaje)
 class _Logger:
     """Recibe los mensajes de yt-dlp y los reenvía a la interfaz."""
 
-    def __init__(self, on_log: LogCallback | None, errors: list[str]):
+    def __init__(self, on_log: LogCallback | None, errors: list[str], on_skip=None):
         self._on_log = on_log
         self._errors = errors
+        self._on_skip = on_skip  # se llama por cada elemento omitido por sincronización
 
     def _emit(self, level: str, msg: str) -> None:
         if self._on_log:
@@ -64,6 +67,8 @@ class _Logger:
     def debug(self, msg: str) -> None:
         # yt-dlp manda los mensajes informativos por debug sin el prefijo "[debug] "
         if not msg.startswith("[debug] "):
+            if self._on_skip and "has already been recorded in the archive" in msg:
+                self._on_skip()
             self._emit("info", msg)
 
     def info(self, msg: str) -> None:
@@ -109,6 +114,9 @@ class Downloader:
         mode: Mode,
         on_progress: ProgressCallback | None = None,
         on_log: LogCallback | None = None,
+        *,
+        playlist_items: str = "",
+        archive: str | None = None,
     ):
         # Copia: cambiar la configuración a media descarga no afecta esta descarga
         self.settings = replace(settings)
@@ -116,8 +124,11 @@ class Downloader:
         self._on_progress = on_progress
         self._on_log = on_log
         self._cancel = threading.Event()
+        self.playlist_items = playlist_items  # p. ej. "1-3,5": solo esos elementos
+        self.archive = archive  # registro de sincronización de esta playlist
         self._files: list[str] = []
         self._errors: list[str] = []
+        self._skipped = 0
 
     # --- control -------------------------------------------------------
     def cancel(self) -> None:
@@ -179,22 +190,49 @@ class Downloader:
 
     # --- descarga ------------------------------------------------------
     def build_options(self) -> dict:
-        opts = build_options(self.settings, self.mode)
-        opts["logger"] = _Logger(self._on_log, self._errors)
+        opts = build_options(self.settings, self.mode, playlist_items=self.playlist_items,
+                             download_archive=self.archive)
+        opts["logger"] = _Logger(self._on_log, self._errors, on_skip=self._count_skip)
         opts["progress_hooks"] = [self._progress_hook]
         opts["postprocessor_hooks"] = [self._postprocessor_hook]
         return opts
+
+    def _count_skip(self) -> None:
+        self._skipped += 1
+
+    def _add_own_postprocessors(self, ydl, opts: dict) -> None:
+        """Agrega los pasos propios de EasyTube en su lugar dentro de la cadena de yt-dlp."""
+        own = []
+        if wants_square_cover(self.settings, self.mode):
+            # "before_dl": la miniatura ya está guardada y aún no se incrusta
+            pp = SquareCoverPP(ydl)
+            ydl.add_post_processor(pp, when="before_dl")
+            own.append(pp)
+        if wants_normalize(self.settings, self.mode):
+            # Después de extraer el audio (y de los recortes de SponsorBlock), antes de
+            # los metadatos y la portada, para no tener que volver a incrustarlos.
+            pp = NormalizeAudioPP(ydl)
+            pp.set_downloader(ydl)
+            chain = ydl._pps["post_process"]
+            pos = next((i for i, p in enumerate(chain)
+                        if type(p).__name__ in ("FFmpegMetadataPP", "EmbedThumbnailPP")), len(chain))
+            chain.insert(pos, pp)
+            own.append(pp)
+        for pp in own:  # para que la interfaz muestre "Normalizando volumen…", etc.
+            for hook in opts["postprocessor_hooks"]:
+                pp.add_progress_hook(hook)
 
     def run(self, url: str) -> DownloadResult:
         url = url.strip()
         if not url:
             return DownloadResult(False, message="Pega un enlace primero.")
 
+        if self.archive:
+            os.makedirs(os.path.dirname(self.archive), exist_ok=True)
         try:
-            with yt_dlp.YoutubeDL(self.build_options()) as ydl:
-                if wants_square_cover(self.settings, self.mode):
-                    # "before_dl": la miniatura ya está guardada y aún no se incrusta
-                    ydl.add_post_processor(SquareCoverPP(ydl), when="before_dl")
+            opts = self.build_options()
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                self._add_own_postprocessors(ydl, opts)
                 retcode = ydl.download([url])
         except DownloadCancelled:
             return DownloadResult(False, cancelled=True, message="Descarga cancelada.",
@@ -206,15 +244,23 @@ class Downloader:
             return DownloadResult(False, message=f"Error inesperado: {exc}",
                                   files=self._files, errors=self._errors)
 
+        skipped = self._skipped
+        new = len(self._files)
+        skip_note = (f"; {skipped} ya estaba{'n' if skipped != 1 else ''} descargado{'s' if skipped != 1 else ''}"
+                     if skipped else "")
         if self._errors and not self._files:
             return DownloadResult(False, message=friendly_error(self._errors[-1]),
-                                  files=self._files, errors=self._errors)
+                                  files=self._files, errors=self._errors, skipped=skipped)
         if self._errors:
-            return DownloadResult(True, files=self._files, errors=self._errors,
-                                  message=f"Listo: {len(self._files)} archivo(s); "
-                                          f"{len(self._errors)} con error.")
+            return DownloadResult(True, files=self._files, errors=self._errors, skipped=skipped,
+                                  message=f"Listo: {new} archivo(s); "
+                                          f"{len(self._errors)} con error{skip_note}.")
         if retcode != 0:
             return DownloadResult(False, message="yt-dlp terminó con errores.",
-                                  files=self._files, errors=self._errors)
-        return DownloadResult(True, files=self._files,
-                              message=f"Descarga completada: {len(self._files)} archivo(s).")
+                                  files=self._files, errors=self._errors, skipped=skipped)
+        if new == 0 and skipped:
+            return DownloadResult(True, files=[], skipped=skipped,
+                                  message=f"Nada nuevo: ya tenías todo descargado "
+                                          f"({skipped} elemento{'s' if skipped != 1 else ''}).")
+        return DownloadResult(True, files=self._files, skipped=skipped,
+                              message=f"Descarga completada: {new} archivo(s){skip_note}.")

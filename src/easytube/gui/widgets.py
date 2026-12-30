@@ -189,6 +189,7 @@ def _repolish(widget: QWidget) -> None:
 # ---------------------------------------------------------------- vista previa
 class PreviewCard(QFrame):
     addRequested = Signal()
+    chooseRequested = Signal()  # "Elegir elementos…" (playlists)
 
     def __init__(self):
         super().__init__()
@@ -215,7 +216,20 @@ class PreviewCard(QFrame):
         text_col.addWidget(self.title)
         text_col.addWidget(self.subtitle)
         text_col.addStretch(1)
-        text_col.addWidget(self.add_btn, alignment=Qt.AlignmentFlag.AlignLeft)
+        # Playlists: elegir qué elementos bajar
+        self.choose_btn = QPushButton("☰  Elegir elementos…")
+        self.choose_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.choose_btn.clicked.connect(self.chooseRequested)
+        self.selection_label = QLabel()
+        self.selection_label.setObjectName("muted")
+        buttons = QHBoxLayout()
+        buttons.setSpacing(8)
+        buttons.addWidget(self.add_btn)
+        buttons.addWidget(self.choose_btn)
+        buttons.addWidget(self.selection_label)
+        buttons.addStretch(1)
+        text_col.addLayout(buttons)
+        self.set_choose_available(False)
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(14, 14, 14, 14)
@@ -230,12 +244,18 @@ class PreviewCard(QFrame):
         else:
             self.thumb.set_box(192, 108)
 
+    def set_choose_available(self, available: bool, selection_text: str = "") -> None:
+        self.choose_btn.setVisible(available)
+        self.selection_label.setVisible(available and bool(selection_text))
+        self.selection_label.setText(selection_text)
+
     def show_loading(self) -> None:
         self.thumb.set_glyph("…")
         self.thumb.set_image(None)
         self.kind.setText("Buscando…")
         self.title.setText("Obteniendo información del enlace")
         self.subtitle.setText("Puedes agregarlo a la cola sin esperar.")
+        self.set_choose_available(False)
         self.add_btn.setEnabled(True)
         self.show()
 
@@ -245,6 +265,7 @@ class PreviewCard(QFrame):
         self.kind.setText("Sin vista previa")
         self.title.setText(message)
         self.subtitle.setText("Aun así puedes intentar descargarlo.")
+        self.set_choose_available(False)
         self.add_btn.setEnabled(True)
         self.show()
 
@@ -380,6 +401,9 @@ PP_LABELS = {
     "FFmpegMetadata": "Agregando metadatos",
     "EmbedThumbnail": "Incrustando portada",
     "SquareCover": "Recortando portada",
+    "NormalizeAudio": "Normalizando volumen",
+    "SponsorBlock": "Consultando SponsorBlock",
+    "ModifyChapters": "Quitando segmentos (SponsorBlock)",
     "MoveFiles": "Guardando archivo",
 }
 

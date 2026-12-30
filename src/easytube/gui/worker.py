@@ -18,13 +18,16 @@ class DownloadWorker(QObject):
     log = Signal(str, str)  # nivel, mensaje
     finished = Signal(object)  # DownloadResult
 
-    def __init__(self, url: str, settings: Settings, mode: Mode):
+    def __init__(self, url: str, settings: Settings, mode: Mode, *,
+                 playlist_items: str = "", archive: str | None = None):
         super().__init__()
         self._url = url
         self._downloader = Downloader(
             settings, mode,
             on_progress=self.progress.emit,
             on_log=self.log.emit,
+            playlist_items=playlist_items,
+            archive=archive,
         )
 
     @Slot()

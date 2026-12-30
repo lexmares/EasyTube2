@@ -49,6 +49,7 @@ def save_queue(queue: DownloadQueue, base: Path | None = None) -> None:
             "subtitle": item.subtitle, "status": status.value,
             "message": "" if status is ItemStatus.PENDING else item.message,
             "files": item.files, "thumbnail": thumb,
+            "playlist_items": item.playlist_items, "sync": item.sync,
         })
 
     path = queue_path(base)
@@ -91,6 +92,8 @@ def load_queue(base: Path | None = None) -> DownloadQueue:
                 title=entry.get("title", ""), subtitle=entry.get("subtitle", ""),
                 thumbnail=thumb, status=status, message=entry.get("message", ""),
                 files=list(entry.get("files") or []),
+                playlist_items=str(entry.get("playlist_items") or ""),
+                sync=bool(entry.get("sync", False)),
             ))
         except (KeyError, ValueError, TypeError) as exc:
             log.warning("Elemento de la cola ignorado (%s): %r", exc, entry)

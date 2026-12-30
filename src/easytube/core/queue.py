@@ -41,6 +41,8 @@ class QueueItem:
     status: ItemStatus = ItemStatus.PENDING
     message: str = ""
     files: list[str] = field(default_factory=list)
+    playlist_items: str = ""  # selección de elementos ("1-3,5"); vacío = todos
+    sync: bool = False  # playlist: descargar solo lo que no se haya bajado antes
 
     def __post_init__(self) -> None:
         self.url = self.url.strip()

@@ -45,6 +45,9 @@ class Settings:
     embed_thumbnail: bool = True
     add_metadata: bool = True
     square_cover: bool = True  # música: portada cuadrada (recorte al centro)
+    normalize_audio: bool = False  # música: volumen parejo (loudnorm, -14 LUFS)
+    sponsorblock: bool = False  # quitar patrocinios y partes sin música (SponsorBlock)
+    sync_playlists: bool = True  # playlists: descargar solo lo nuevo
 
     # Carpetas de destino
     music_dir: str = ""
@@ -80,6 +83,9 @@ class Settings:
             self.js_runtime = default.js_runtime
         self.embed_thumbnail = bool(self.embed_thumbnail)
         self.square_cover = bool(self.square_cover)
+        self.normalize_audio = bool(self.normalize_audio)
+        self.sponsorblock = bool(self.sponsorblock)
+        self.sync_playlists = bool(self.sync_playlists)
         self.check_updates = bool(self.check_updates)
         self.notifications = bool(self.notifications)
         self.clipboard_watch = bool(self.clipboard_watch)

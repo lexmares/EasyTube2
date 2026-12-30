@@ -67,10 +67,16 @@ class SettingsDialog(QDialog):
         q.addWidget(self.audio_quality, 1)
         q.addWidget(self.quality_label)
 
+        self.normalize_audio = QCheckBox("Normalizar volumen (todas las canciones al mismo nivel)")
+        self.normalize_audio.setToolTip(
+            "Ajusta cada canción a -14 LUFS, el nivel que usan Spotify y YouTube. "
+            "Vuelve a codificar el audio con calidad alta; tarda unos segundos más por canción.")
+        self.normalize_audio.setChecked(settings.normalize_audio)
         audio_box = QGroupBox("Audio")
         f = QFormLayout(audio_box)
         f.addRow("Formato:", self.audio_format)
         f.addRow("Calidad:", quality_row)
+        f.addRow(self.normalize_audio)
 
         # --- Video
         self.video_height = QComboBox()
@@ -94,11 +100,17 @@ class SettingsDialog(QDialog):
         self.square_cover.setChecked(settings.square_cover)
         self.square_cover.setEnabled(settings.embed_thumbnail)
         self.embed_thumbnail.toggled.connect(self.square_cover.setEnabled)
+        self.sponsorblock = QCheckBox("Quitar patrocinios y partes sin música (SponsorBlock)")
+        self.sponsorblock.setToolTip(
+            "Usa la base de datos comunitaria SponsorBlock (solo YouTube). Quita patrocinios, "
+            "autopromoción y recordatorios de suscribirse; en música también las partes sin música.")
+        self.sponsorblock.setChecked(settings.sponsorblock)
         extras_box = QGroupBox("Extras")
         v = QVBoxLayout(extras_box)
         v.addWidget(self.embed_thumbnail)
         v.addWidget(self.square_cover)
         v.addWidget(self.add_metadata)
+        v.addWidget(self.sponsorblock)
 
         # --- Comportamiento
         self.check_updates = QCheckBox("Avisar cuando haya una versión nueva de yt-dlp")
@@ -183,6 +195,8 @@ class SettingsDialog(QDialog):
             embed_thumbnail=self.embed_thumbnail.isChecked(),
             add_metadata=self.add_metadata.isChecked(),
             square_cover=self.square_cover.isChecked(),
+            normalize_audio=self.normalize_audio.isChecked(),
+            sponsorblock=self.sponsorblock.isChecked(),
             check_updates=self.check_updates.isChecked(),
             notifications=self.notifications.isChecked(),
             clipboard_watch=self.clipboard_watch.isChecked(),

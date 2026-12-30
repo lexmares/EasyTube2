@@ -7,7 +7,7 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QProcess, QThread, QTimer, QUrl, Qt, Slot
 from PySide6.QtGui import QAction, QDesktopServices, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox,
+    QCheckBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox,
     QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
@@ -17,7 +17,9 @@ from easytube.core.app_updater import (
     install_kind, pick_asset,
 )
 from easytube.core.config import Settings, save_settings
+from easytube.core import sync
 from easytube.core.downloader import DownloadResult, Progress
+from easytube.core.history import HistoryEntry, add_entry, now_iso
 from easytube.core.info import MediaInfo, fetch_info, fetch_thumbnail, is_supported_url
 from easytube.core.options import Mode, wants_square_cover
 from easytube.core.queue import ItemStatus, QueueItem
@@ -27,6 +29,8 @@ from easytube.core.updater import UpdateInfo, can_self_update, check_for_update,
 from easytube.gui import theme
 from easytube.gui.icon import app_icon
 from easytube.gui.notifier import Notifier
+from easytube.gui.history_dialog import HistoryDialog
+from easytube.gui.selection_dialog import SelectionDialog
 from easytube.gui.settings_dialog import SettingsDialog
 from easytube.gui.tasks import run_in_background
 from easytube.gui.widgets import (
@@ -88,6 +92,8 @@ class MainWindow(QMainWindow):
         # Vista previa
         self._preview_cache: dict[tuple[str, bool], tuple[MediaInfo, bytes | None]] = {}
         self._preview_seq = 0
+        # Elementos elegidos de cada playlist: clave de vista previa -> índices
+        self._selection: dict[tuple[str, bool], list[int]] = {}
         self._preview_timer = QTimer(self)
         self._preview_timer.setSingleShot(True)
         self._preview_timer.setInterval(PREVIEW_DELAY_MS)
@@ -133,7 +139,13 @@ class MainWindow(QMainWindow):
         about_action = QAction(f"Acerca de {APP_NAME}", self)
         about_action.triggered.connect(self.show_about)
 
+        history_action = QAction("Historial de descargas…", self)
+        history_action.setShortcut(QKeySequence("Ctrl+H"))
+        history_action.triggered.connect(self.open_history)
+
         file_menu = self.menuBar().addMenu("&Archivo")
+        file_menu.addAction(history_action)
+        file_menu.addSeparator()
         file_menu.addActions([music_action, video_action])
         file_menu.addSeparator()
         file_menu.addAction(settings_action)
@@ -195,8 +207,18 @@ class MainWindow(QMainWindow):
         self.mode_selector.modeChanged.connect(self._on_mode_changed)
         self.input_status = QLabel(" ")
         self.input_status.setObjectName("muted")
+        self.sync_check = QCheckBox("Solo lo nuevo")
+        self.sync_check.setToolTip(
+            "Sincronizar: si ya descargaste esta playlist antes, solo se bajan los elementos "
+            "nuevos. Cada playlist lleva su propio registro.")
+        self.sync_check.setChecked(self.settings.sync_playlists)
+        self.sync_check.toggled.connect(self._on_sync_toggled)
+        self.sync_check.setVisible(self.mode_selector.mode().is_playlist)
+
         mode_row = QHBoxLayout()
         mode_row.addWidget(self.mode_selector)
+        mode_row.addSpacing(12)
+        mode_row.addWidget(self.sync_check)
         mode_row.addSpacing(12)
         mode_row.addWidget(self.input_status, 1)
 
@@ -212,6 +234,7 @@ class MainWindow(QMainWindow):
         # --- Vista previa
         self.preview = PreviewCard()
         self.preview.addRequested.connect(self.add_to_queue)
+        self.preview.chooseRequested.connect(self.choose_items)
         self.preview.hide()
 
         # --- Cola
@@ -331,6 +354,8 @@ class MainWindow(QMainWindow):
 
     def _on_mode_changed(self, mode: Mode) -> None:
         self.preview.set_square(wants_square_cover(self.settings, mode))
+        self.sync_check.setVisible(mode.is_playlist)
+        self._refresh_choose()
         url = self.url_edit.text().strip()
         if _looks_like_url(url) and _is_mixed_url(url):
             self._start_preview()
@@ -379,6 +404,46 @@ class MainWindow(QMainWindow):
         if info.is_playlist and not mode.is_playlist and not _is_mixed_url(url):
             self.mode_selector.set_mode(mode.as_playlist())
             self._set_input_status(f"Detectamos una playlist: modo cambiado a {mode.as_playlist().label}.")
+        self._refresh_choose()
+
+    # ================================================================ elegir elementos
+    def _current_playlist_info(self) -> tuple[tuple[str, bool], MediaInfo] | None:
+        url = self.url_edit.text().strip()
+        mode = self.mode_selector.mode()
+        key = self._preview_key(url, mode)
+        cached = self._preview_cache.get(key)
+        if not (mode.is_playlist and cached and cached[0].is_playlist and cached[0].entries):
+            return None
+        return key, cached[0]
+
+    def _refresh_choose(self) -> None:
+        current = self._current_playlist_info()
+        if current is None:
+            self.preview.set_choose_available(False)
+            return
+        key, info = current
+        chosen = self._selection.get(key)
+        text = f"Se descargarán {len(chosen)} de {len(info.entries)}" if chosen else ""
+        self.preview.set_choose_available(True, text)
+
+    def choose_items(self) -> None:
+        current = self._current_playlist_info()
+        if current is None:
+            return
+        key, info = current
+        chosen = self._selection.get(key)
+        dialog = SelectionDialog(info.title, info.entries, set(chosen) if chosen else None, self)
+        if dialog.exec():
+            picked = dialog.selected_indexes()
+            if len(picked) == len(info.entries):
+                self._selection.pop(key, None)  # todos = sin selección
+            else:
+                self._selection[key] = picked
+            self._refresh_choose()
+
+    def _on_sync_toggled(self, checked: bool) -> None:
+        self.settings.sync_playlists = checked  # se recuerda para la próxima vez
+        save_settings(self.settings)
 
     def _update_queued_items_from_preview(self, key: tuple[str, bool], info: MediaInfo,
                                           thumb: bytes | None) -> None:
@@ -408,11 +473,20 @@ class MainWindow(QMainWindow):
         self._start_queue()
 
     def _enqueue(self, url: str, mode: Mode) -> QueueItem:
-        cached = self._preview_cache.get(self._preview_key(url, mode))
-        item = QueueItem(url, mode)
+        key = self._preview_key(url, mode)
+        cached = self._preview_cache.get(key)
+        item = QueueItem(url, mode, sync=mode.is_playlist and self.sync_check.isChecked())
         if cached:
             info, thumb = cached
             item.title, item.subtitle, item.thumbnail = info.title, info.subtitle, thumb
+        chosen = self._selection.pop(key, None) if mode.is_playlist else None
+        if chosen:
+            item.playlist_items = sync.indexes_to_spec(chosen)
+            total = len(cached[0].entries) if cached else 0
+            uploader = cached[0].uploader if cached else ""
+            item.subtitle = "  ·  ".join(filter(None, [uploader, f"{len(chosen)} de {total} elementos"]))
+        if item.sync:
+            item.subtitle = "  ·  ".join(filter(None, [item.subtitle, "solo lo nuevo"]))
         self.queue.add(item)
         self._add_item_widget(item)
         return item
@@ -470,7 +544,9 @@ class MainWindow(QMainWindow):
         self.log_view.appendPlainText(f"\n━━ {item.title}")
 
         # Se usa la configuración vigente al momento de empezar este elemento
-        self._worker = DownloadWorker(item.url, self.settings, item.mode)
+        archive = str(sync.archive_path(item.url, item.mode)) if item.sync and item.mode.is_playlist else None
+        self._worker = DownloadWorker(item.url, self.settings, item.mode,
+                                      playlist_items=item.playlist_items, archive=archive)
         self._worker.progress.connect(self._on_progress)
         self._worker.log.connect(self._on_log)
         self._worker.finished.connect(self._on_finished)
@@ -510,6 +586,7 @@ class MainWindow(QMainWindow):
                 item.status = ItemStatus.ERROR
             self._item_widgets[item.id].update_from(item)
             self._notify_result(item)
+            self._record_history(item)
 
         self._persist()
         self._refresh_queue_header()
@@ -612,6 +689,41 @@ class MainWindow(QMainWindow):
         self._persist()  # lo que se estaba descargando se guarda como "En espera"
         self.notifier.hide()
         event.accept()
+
+    # ================================================================ historial
+    def _record_history(self, item: QueueItem) -> None:
+        if item.status not in (ItemStatus.DONE, ItemStatus.ERROR):
+            return  # lo cancelado no se anota
+        if item.status is ItemStatus.DONE and not item.files:
+            return  # sincronización sin nada nuevo: no hay nada que anotar
+        title = item.title
+        if title == item.url and item.files:
+            # Sin vista previa: el nombre del archivo (o de la carpeta, si es playlist)
+            first = Path(item.files[0])
+            title = first.parent.name if item.mode.is_playlist else first.stem
+        try:
+            add_entry(HistoryEntry(date=now_iso(), title=title, url=item.url,
+                                   mode=item.mode.value, status=item.status.value,
+                                   message=item.message, files=list(item.files)))
+        except OSError as exc:
+            self._on_log("warning", f"No se pudo guardar el historial: {exc}")
+
+    def open_history(self) -> None:
+        dialog = HistoryDialog(self)
+        dialog.redownloadRequested.connect(self._redownload_from_history)
+        dialog.exec()
+
+    def _redownload_from_history(self, url: str, mode_value: str) -> None:
+        try:
+            mode = Mode(mode_value)
+        except ValueError:
+            mode = self.mode_selector.mode()
+        if self.queue.is_queued(url, mode):
+            self._set_input_status("Ese enlace ya está en la cola.", "warning")
+            return
+        self._enqueue(url, mode)
+        self._set_input_status(f"Agregado a la cola desde el historial como «{mode.label}».", "ok")
+        self._start_queue()
 
     # ================================================================ notificaciones
     def _notify_result(self, item: QueueItem) -> None:
