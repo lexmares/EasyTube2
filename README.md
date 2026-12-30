@@ -130,15 +130,32 @@ requiere [Inno Setup 6](https://jrsoftware.org/isdl.php)
 Opciones: `--ffmpeg-dir CARPETA` (usar tu propio FFmpeg), `--skip-package`
 (solo `dist/EasyTube/`), `--skip-smoke-test`.
 
+### Publicar una versión a mano
+
+```bash
+python packaging/bump_version.py patch   # 2.0.3 -> 2.0.4 (o minor, major, X.Y.Z)
+git commit -am "Versión 2.0.4"
+git push
+git tag v2.0.4 && git push origin v2.0.4
+```
+
+`packaging/ytdlp-version.txt` guarda la versión de yt-dlp de la última Release
+automática; el flujo semanal la compara con PyPI.
+
 ### Notas
 
 - **Windows SmartScreen** puede advertir que la app es de un editor desconocido
   porque el instalador no está firmado: *Más información → Ejecutar de todas formas*.
 - **Linux:** para que el AppImage aparezca en el menú de aplicaciones, puedes
   usar [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever) (Flathub).
-- En la versión empaquetada, yt-dlp viene incluido y **no se actualiza desde la
-  app**: para tener una versión nueva de yt-dlp se genera una nueva versión de
-  EasyTube (con GitHub Actions basta con crear otra etiqueta).
+- En la versión empaquetada, yt-dlp viene incluido. Para mantenerla al día:
+  - **La app avisa cuando hay una Release nueva** y se actualiza con un botón:
+    el AppImage se reemplaza en el mismo lugar y se reinicia; en Windows se
+    descarga y abre el instalador nuevo. Las versiones portables abren la página
+    de descargas. Cada descarga se verifica con la huella SHA-256 de GitHub.
+  - **Cada lunes, el flujo "Actualizar yt-dlp"** revisa si salió un yt-dlp nuevo
+    y, si es así, sube la versión de EasyTube, crea la etiqueta y publica la
+    Release automáticamente. También se puede correr a mano desde *Actions*.
 - Los ejecutables incluyen FFmpeg (compilación LGPL compartida) y Deno (licencia MIT) como
   programas aparte.
 
@@ -165,7 +182,8 @@ src/easytube/
 │   ├── info.py           # vista previa: información y miniatura
 │   ├── queue.py          # modelo de la cola de descargas
 │   ├── queue_store.py    # guarda/recupera la cola en disco
-│   ├── updater.py        # versión nueva de yt-dlp en PyPI
+│   ├── updater.py        # versión nueva de yt-dlp en PyPI (versión con Python)
+│   ├── app_updater.py    # versión nueva de EasyTube en GitHub (versión empaquetada)
 │   ├── square_cover.py   # postprocesador: portada cuadrada para música
 │   └── system_check.py   # FFmpeg, Deno, Node, versiones
 └── gui/                  # PySide6
@@ -182,8 +200,10 @@ packaging/                # ejecutable: PyInstaller, Inno Setup, AppImage
 ├── build.py              # script de construcción
 ├── easytube.spec         # receta de PyInstaller
 ├── make_icons.py         # genera assets/easytube.png y .ico
+├── bump_version.py       # sube el número de versión
 ├── assets/  windows/  linux/
-.github/workflows/build.yml  # genera los ejecutables en GitHub Actions
+.github/workflows/build.yml          # genera los ejecutables y la Release
+.github/workflows/yt-dlp-update.yml  # cada lunes: Release nueva si hay yt-dlp nuevo
 tests/                    # pytest
 ```
 
@@ -204,7 +224,6 @@ pip install -U "yt-dlp[default,deno]"
 
 - Historial.
 - Tema claro opcional.
-- Avisar de versiones nuevas de EasyTube (Releases de GitHub) en la versión empaquetada.
 
 ## Nota de uso
 

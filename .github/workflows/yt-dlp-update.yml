@@ -1,0 +1,75 @@
+# Publica una versión nueva de EasyTube cuando sale una versión nueva de yt-dlp.
+#
+# Cada lunes revisa PyPI. Si yt-dlp cambió desde la última Release:
+#   1. sube la versión de EasyTube (2.0.2 -> 2.0.3) y anota la de yt-dlp,
+#   2. hace commit, crea la etiqueta y la sube,
+#   3. llama al flujo "Build" con esa etiqueta, que corre las pruebas, genera los
+#      ejecutables y publica la Release.
+# Las apps instaladas ven la Release nueva y ofrecen actualizarse.
+#
+# (Una etiqueta creada por un flujo no dispara otros flujos —GitHub lo impide
+# para evitar ciclos—, por eso el build se llama directamente en el paso 3.)
+#
+# También se puede ejecutar a mano: Actions -> "Actualizar yt-dlp" -> Run workflow.
+
+name: Actualizar yt-dlp
+
+on:
+  schedule:
+    - cron: "23 15 * * 1"  # lunes 15:23 UTC = 9:23 en el centro de México
+  workflow_dispatch:
+
+concurrency:
+  group: yt-dlp-update
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.bump.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Comparar la versión de yt-dlp
+        id: compare
+        run: |
+          latest=$(python -c "import json, urllib.request; print(json.load(urllib.request.urlopen('https://pypi.org/pypi/yt-dlp/json'))['info']['version'])")
+          current=$(tr -d '[:space:]' < packaging/ytdlp-version.txt)
+          echo "yt-dlp en la última Release: $current · en PyPI: $latest"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          if [ "$latest" != "$current" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Sin cambios: no se publica nada."
+          fi
+
+      - name: Subir versión, commit y etiqueta
+        id: bump
+        if: steps.compare.outputs.changed == 'true'
+        run: |
+          new=$(python packaging/bump_version.py patch)
+          echo "${{ steps.compare.outputs.latest }}" > packaging/ytdlp-version.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Versión $new: yt-dlp ${{ steps.compare.outputs.latest }}"
+          git tag "v$new"
+          git push origin HEAD:main "v$new"
+          echo "tag=v$new" >> "$GITHUB_OUTPUT"
+          echo "Se publicará EasyTube $new con yt-dlp ${{ steps.compare.outputs.latest }}"
+
+  release:
+    needs: check
+    if: needs.check.outputs.tag != ''
+    permissions:
+      contents: write
+    uses: ./.github/workflows/build.yml
+    with:
+      tag: ${{ needs.check.outputs.tag }}

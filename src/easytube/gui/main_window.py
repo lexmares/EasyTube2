@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+import tempfile
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QProcess, QThread, QTimer, QUrl, Qt, Slot
@@ -10,7 +11,11 @@ from PySide6.QtWidgets import (
     QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
-from easytube import APP_NAME, __version__
+from easytube import APP_NAME, GITHUB_REPO, __version__
+from easytube.core.app_updater import (
+    AppRelease, appimage_path, can_install_automatically, download_asset, fetch_latest_release,
+    install_kind, pick_asset,
+)
 from easytube.core.config import Settings, save_settings
 from easytube.core.downloader import DownloadResult, Progress
 from easytube.core.info import MediaInfo, fetch_info, fetch_thumbnail, is_supported_url
@@ -70,9 +75,12 @@ class MainWindow(QMainWindow):
         self._run_done = 0  # resultados de la tanda actual (para la notificación final)
         self._run_errors = 0
 
-        # Actualización de yt-dlp
+        # Actualización de yt-dlp (versión con Python) y de EasyTube (versión empaquetada)
         self._update_process: QProcess | None = None
-        self._update_after_current = False
+        self._after_current = None  # acción pendiente para cuando termine la descarga en curso
+        self._app_release: AppRelease | None = None
+        self._app_downloading = False
+        self._installer_path: Path | None = None
 
         # Portapapeles: último texto ya revisado, para no ofrecer lo mismo dos veces
         self._clipboard_seen = ""
@@ -100,8 +108,11 @@ class MainWindow(QMainWindow):
         self._refresh_queue_header()
 
         QTimer.singleShot(0, self.refresh_system_status)
-        if self.settings.check_updates and can_self_update():
-            QTimer.singleShot(1500, self.check_updates)
+        if self.settings.check_updates:
+            if can_self_update():
+                QTimer.singleShot(1500, self.check_updates)  # pip: actualiza yt-dlp
+            elif getattr(sys, "frozen", False):
+                QTimer.singleShot(1500, self.check_app_update)  # empaquetada: versión nueva de EasyTube
 
     # ================================================================ interfaz
     def _build_menu(self) -> None:
@@ -115,7 +126,7 @@ class MainWindow(QMainWindow):
         quit_action = QAction("Salir", self)
         quit_action.setShortcut(QKeySequence.StandardKey.Quit)
         quit_action.triggered.connect(self.close)
-        update_action = QAction("Buscar actualizaciones de yt-dlp", self)
+        update_action = QAction("Buscar actualizaciones", self)
         update_action.triggered.connect(lambda: self.check_updates(manual=True))
         system_action = QAction("Estado del sistema…", self)
         system_action.triggered.connect(self.show_system_status)
@@ -502,9 +513,9 @@ class MainWindow(QMainWindow):
 
         self._persist()
         self._refresh_queue_header()
-        if self._update_after_current:
-            self._update_after_current = False
-            self.start_update()
+        if self._after_current is not None:
+            action, self._after_current = self._after_current, None
+            action()
             return
         QTimer.singleShot(0, self._process_next)
 
@@ -581,8 +592,8 @@ class MainWindow(QMainWindow):
             self._set_input_status("Configuración guardada. Aplica a las próximas descargas.", "ok")
 
     def closeEvent(self, event) -> None:
-        if self._update_process is not None:
-            QMessageBox.information(self, "Actualizando", "Espera a que termine la actualización de yt-dlp.")
+        if self._update_process is not None or self._app_downloading:
+            QMessageBox.information(self, "Actualizando", "Espera a que termine la actualización.")
             event.ignore()
             return
         if self._worker is not None:
@@ -706,11 +717,8 @@ class MainWindow(QMainWindow):
     # ================================================================ actualización de yt-dlp
     def check_updates(self, manual: bool = False) -> None:
         if not can_self_update():
-            if manual:
-                QMessageBox.information(
-                    self, "Actualizaciones",
-                    "Esta versión de EasyTube no puede actualizar yt-dlp por sí misma. "
-                    "Descarga la versión más reciente de EasyTube.")
+            # Versión empaquetada: yt-dlp viene adentro, se actualiza toda la app
+            self.check_app_update(manual)
             return
         run_in_background(manual, check_for_update, self._on_update_checked, self._on_update_check_failed)
 
@@ -738,7 +746,7 @@ class MainWindow(QMainWindow):
         if self._worker is not None:
             # No se actualiza a media descarga: se pausa la cola y se espera
             self._paused = True
-            self._update_after_current = True
+            self._after_current = self.start_update
             self._refresh_queue_header()
             self.update_bar.show_message(
                 "La actualización empezará cuando termine la descarga en curso…")
@@ -785,9 +793,111 @@ class MainWindow(QMainWindow):
         if self._update_process and self._update_process.state() == QProcess.ProcessState.NotRunning:
             self._on_update_finished(-1)
 
+    # ================================================================ actualización de EasyTube
+    def check_app_update(self, manual: bool = False) -> None:
+        run_in_background(manual, fetch_latest_release, self._on_app_release, self._on_app_release_failed)
+
+    @Slot(object, object)
+    def _on_app_release(self, manual: bool, release: AppRelease) -> None:
+        if not release.is_newer_than(__version__):
+            if manual:
+                QMessageBox.information(self, "Actualizaciones",
+                                        f"EasyTube está al día (versión {__version__}).")
+            return
+        self._app_release = release
+        kind = install_kind()
+        asset = pick_asset(release, kind)
+        text = (f"Hay una versión nueva de EasyTube: <b>{__version__}</b> → <b>{release.version}</b>. "
+                "Trae el yt-dlp más reciente, que ayuda cuando YouTube cambia algo.")
+        if asset and can_install_automatically(kind):
+            size = f" ({asset.size >> 20} MB)" if asset.size else ""
+            self.update_bar.show_message(text, [(f"Actualizar{size}", self.start_app_update),
+                                                ("Novedades", self._open_release_page)])
+        else:
+            # Versión portable: se descarga a mano desde la página
+            self.update_bar.show_message(text, [("Descargar", self._open_release_page)])
+
+    @Slot(object, str)
+    def _on_app_release_failed(self, manual: bool, message: str) -> None:
+        self._on_log("warning", f"No se pudo buscar actualizaciones de EasyTube: {message}")
+        if manual:
+            QMessageBox.warning(self, "Actualizaciones",
+                                f"No se pudo consultar la versión más reciente.\n\n{message}")
+
+    def _open_release_page(self) -> None:
+        url = (self._app_release.page_url if self._app_release
+               else f"https://github.com/{GITHUB_REPO}/releases/latest")
+        QDesktopServices.openUrl(QUrl(url))
+
+    def start_app_update(self) -> None:
+        release = self._app_release
+        if release is None or self._app_downloading:
+            return
+        kind = install_kind()
+        asset = pick_asset(release, kind)
+        if asset is None or not can_install_automatically(kind):
+            self._open_release_page()
+            return
+        if self._worker is not None:
+            self._paused = True
+            self._after_current = self.start_app_update
+            self._refresh_queue_header()
+            self.update_bar.show_message(
+                "La actualización empezará cuando termine la descarga en curso…")
+            return
+
+        self._paused = True
+        self._app_downloading = True
+        self._refresh_queue_header()
+        # AppImage: se reemplaza el mismo archivo (los accesos directos siguen sirviendo).
+        # Windows: el instalador nuevo se guarda en la carpeta temporal.
+        dest = appimage_path() if kind == "appimage" else Path(tempfile.gettempdir()) / asset.name
+        size = f" ({asset.size >> 20} MB)" if asset.size else ""
+        self.update_bar.show_message(
+            f"Descargando EasyTube {release.version}{size}… puede tardar unos minutos.")
+        run_in_background(kind, lambda: download_asset(asset, dest),
+                          self._on_app_downloaded, self._on_app_download_failed)
+
+    @Slot(object, object)
+    def _on_app_downloaded(self, kind: str, path: Path) -> None:
+        self._app_downloading = False
+        version = self._app_release.version if self._app_release else ""
+        if kind == "appimage":
+            self.update_bar.show_message(
+                f"EasyTube {version} quedó instalado. Reinicia para usarlo (la cola se conserva).",
+                [("Reiniciar ahora", self.restart_app)], kind="ok")
+        else:
+            self._installer_path = path
+            self.update_bar.show_message(
+                f"Se descargó el instalador de EasyTube {version}. Al instalar, EasyTube se "
+                "cerrará y la cola se conservará.", [("Instalar ahora", self._run_installer)], kind="ok")
+
+    @Slot(object, str)
+    def _on_app_download_failed(self, _kind: str, message: str) -> None:
+        self._app_downloading = False
+        self._on_log("error", message)
+        self.update_bar.show_message(
+            f"No se pudo actualizar EasyTube: {message}",
+            [("Reintentar", self.start_app_update), ("Abrir página", self._open_release_page)],
+            kind="error")
+        self._paused = False
+        self._process_next()
+
+    def _run_installer(self) -> None:
+        if not self._installer_path:
+            return
+        self._persist()
+        QProcess.startDetached(str(self._installer_path), [])
+        self.close()
+
     def restart_app(self) -> None:
         self._persist()
-        if getattr(sys, "frozen", False):
+        appimage = appimage_path()
+        if appimage is not None:
+            # Dentro de un AppImage, sys.executable apunta a una carpeta temporal que
+            # desaparece al cerrar: hay que volver a abrir el archivo .AppImage
+            QProcess.startDetached(str(appimage), [])
+        elif getattr(sys, "frozen", False):
             QProcess.startDetached(sys.executable, [])  # el propio EasyTube.exe
         else:
             # Mismo Python que ahora (pythonw en Windows: sin consola)

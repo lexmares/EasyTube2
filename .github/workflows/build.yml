@@ -5,6 +5,8 @@
 # - Release: al subir una etiqueta que empiece con "v" (por ejemplo v2.0.0) se
 #   crea una Release de GitHub con el instalador, el AppImage y las portables.
 #     git tag v2.0.0 && git push origin v2.0.0
+# - Automático: el flujo "Actualizar yt-dlp" lo llama (workflow_call) con la
+#   etiqueta nueva cuando sale una versión nueva de yt-dlp.
 
 name: Build
 
@@ -12,12 +14,21 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      tag:
+        description: Etiqueta a construir y publicar (por ejemplo v2.0.3)
+        type: string
+        required: true
 
 jobs:
   test:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v5
+        with:
+          # Llamado desde "Actualizar yt-dlp": construir exactamente la etiqueta nueva
+          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
@@ -38,6 +49,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          # Llamado desde "Actualizar yt-dlp": construir exactamente la etiqueta nueva
+          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
@@ -73,7 +87,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.tag
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -85,5 +99,6 @@ jobs:
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
           files: artifacts/*
           generate_release_notes: true
