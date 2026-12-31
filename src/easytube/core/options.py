@@ -15,6 +15,7 @@ from enum import Enum
 from yt_dlp.postprocessor.metadataparser import MetadataParserPP
 
 from easytube.core.config import Settings
+from easytube.core.system_check import normalize_ffmpeg_location
 
 
 class Mode(str, Enum):
@@ -96,8 +97,9 @@ def build_options(settings: Settings, mode: Mode, *, playlist_items: str = "",
         "postprocessors": [],
     }
 
-    if settings.ffmpeg_location:
-        opts["ffmpeg_location"] = settings.ffmpeg_location
+    ffmpeg_location = normalize_ffmpeg_location(settings.ffmpeg_location)
+    if ffmpeg_location:
+        opts["ffmpeg_location"] = ffmpeg_location  # sin comillas, con ~ expandido
     if playlist_items and mode.is_playlist:
         opts["playlist_items"] = playlist_items  # solo los elementos elegidos
     if download_archive and mode.is_playlist:

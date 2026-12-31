@@ -29,6 +29,7 @@ from easytube.core.updater import UpdateInfo, can_self_update, check_for_update,
 from easytube.gui import theme
 from easytube.gui.icon import app_icon
 from easytube.gui.notifier import Notifier
+from easytube.gui.process import start_detached
 from easytube.gui.history_dialog import HistoryDialog
 from easytube.gui.selection_dialog import SelectionDialog
 from easytube.gui.settings_dialog import SettingsDialog
@@ -634,8 +635,12 @@ class MainWindow(QMainWindow):
         self.system_status = get_system_status(self.settings.ffmpeg_location)
         problems = []
         ffmpeg = self.system_status.get("FFmpeg")
+        ffprobe = self.system_status.get("ffprobe")
         if not (ffmpeg and ffmpeg.found):
-            problems.append(f"No se encontró FFmpeg. {ffmpeg.hint if ffmpeg else ''}")
+            reason = ffmpeg.hint if ffmpeg else ""
+            problems.append(f"FFmpeg no está disponible. {reason}".strip())
+        elif ffprobe and not ffprobe.found:
+            problems.append(ffprobe.hint or "Falta ffprobe (viene junto con FFmpeg).")
         if not self.system_status.js_runtime_ok:
             problems.append("No se encontró Deno ni Node.js: YouTube puede fallar o dar "
                             "menos formatos. Reinstala con: pip install -e .")
@@ -999,7 +1004,7 @@ class MainWindow(QMainWindow):
         if not self._installer_path:
             return
         self._persist()
-        QProcess.startDetached(str(self._installer_path), [])
+        start_detached(str(self._installer_path), [])
         self.close()
 
     def restart_app(self) -> None:
@@ -1008,10 +1013,10 @@ class MainWindow(QMainWindow):
         if appimage is not None:
             # Dentro de un AppImage, sys.executable apunta a una carpeta temporal que
             # desaparece al cerrar: hay que volver a abrir el archivo .AppImage
-            QProcess.startDetached(str(appimage), [])
+            start_detached(str(appimage), [])
         elif getattr(sys, "frozen", False):
-            QProcess.startDetached(sys.executable, [])  # el propio EasyTube.exe
+            start_detached(sys.executable, [])  # el propio EasyTube.exe
         else:
             # Mismo Python que ahora (pythonw en Windows: sin consola)
-            QProcess.startDetached(sys.executable, ["-m", "easytube"])
+            start_detached(sys.executable, ["-m", "easytube"])
         self.close()

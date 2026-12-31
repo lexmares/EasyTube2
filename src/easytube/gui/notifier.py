@@ -10,12 +10,13 @@ from __future__ import annotations
 import shutil
 import sys
 
-from PySide6.QtCore import QObject, QProcess
+from PySide6.QtCore import QObject
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QMainWindow, QSystemTrayIcon
 
 from easytube import APP_NAME
 from easytube.gui.icon import icon_file
+from easytube.gui.process import start_detached
 
 
 class Notifier(QObject):
@@ -42,7 +43,7 @@ class Notifier(QObject):
             args = ["--app-name", APP_NAME, "--icon", icon_file(), title, body]
             if error:
                 args[:0] = ["--urgency", "critical"]
-            QProcess.startDetached(self._notify_send, args)
+            start_detached(self._notify_send, args)
         elif self.tray and QSystemTrayIcon.supportsMessages():
             kind = (QSystemTrayIcon.MessageIcon.Warning if error
                     else QSystemTrayIcon.MessageIcon.Information)

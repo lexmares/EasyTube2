@@ -7,8 +7,9 @@ from PySide6.QtWidgets import (
     QGroupBox, QHBoxLayout, QLineEdit, QPushButton, QScrollArea, QSlider, QLabel,
     QVBoxLayout, QWidget,
 )
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 
+from easytube.core.system_check import clean_path
 from easytube.gui.sizing import available_screen_size, fit_size
 from easytube.core.config import (
     AUDIO_FORMATS, JS_RUNTIMES, VIDEO_CONTAINERS, VIDEO_HEIGHTS, Settings,
@@ -18,6 +19,8 @@ _JS_LABELS = {"auto": "Automático (Deno, luego Node)", "deno": "Solo Deno", "no
 
 
 class _PathPicker(QWidget):
+    picked = Signal()  # se eligió algo con "Examinar…"
+
     def __init__(self, value: str, pick_file: bool = False, placeholder: str = ""):
         super().__init__()
         self.edit = QLineEdit(value)
@@ -37,6 +40,7 @@ class _PathPicker(QWidget):
             path = QFileDialog.getExistingDirectory(self, "Selecciona una carpeta", self.edit.text())
         if path:
             self.edit.setText(path)
+            self.picked.emit()
 
     def value(self) -> str:
         return self.edit.text().strip()
@@ -139,11 +143,20 @@ class SettingsDialog(QDialog):
             self.js_runtime.addItem(_JS_LABELS[key], key)
         self.js_runtime.setCurrentIndex(JS_RUNTIMES.index(settings.js_runtime))
         self.ffmpeg = _PathPicker(settings.ffmpeg_location, pick_file=True,
-                                  placeholder="Vacío = buscar en el PATH")
+                                  placeholder="Vacío = el incluido en la app o el del sistema")
+        self.ffmpeg.edit.setToolTip("Puedes elegir el archivo ffmpeg o la carpeta que lo contiene.")
+        test_btn = QPushButton("Probar")
+        test_btn.clicked.connect(self._test_ffmpeg)
+        self.ffmpeg.layout().addWidget(test_btn)
+        self.ffmpeg_status = QLabel()
+        self.ffmpeg_status.setWordWrap(True)
+        self.ffmpeg.edit.editingFinished.connect(self._test_ffmpeg)
+        self.ffmpeg.picked.connect(self._test_ffmpeg)
         adv_box = QGroupBox("Avanzado")
         f = QFormLayout(adv_box)
         f.addRow("Runtime de JavaScript:", self.js_runtime)
         f.addRow("FFmpeg:", self.ffmpeg)
+        f.addRow("", self.ffmpeg_status)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
@@ -180,6 +193,23 @@ class SettingsDialog(QDialog):
         self.resize(width, height)
         self.setMinimumHeight(min(320, height))
         self.setSizeGripEnabled(True)
+        self._test_ffmpeg()  # muestra de entrada si FFmpeg funciona
+
+    def _test_ffmpeg(self) -> None:
+        """Prueba la ruta de FFmpeg y muestra el resultado debajo del campo."""
+        from easytube.core.system_check import check_ffmpeg
+        from easytube.gui import theme
+        text = self.ffmpeg.value()
+        ffmpeg, ffprobe = check_ffmpeg(text)
+        origin = "" if text else " (incluido en la app o del sistema)"
+        if ffmpeg.found and ffprobe.found:
+            msg, color = f"✔ FFmpeg {ffmpeg.version}{origin}: listo para usarse.", theme.OK
+        elif ffmpeg.found:
+            msg, color = f"⚠ FFmpeg {ffmpeg.version} funciona, pero: {ffprobe.hint}", theme.WARNING
+        else:
+            msg, color = f"✖ {ffmpeg.hint}", theme.ERROR
+        self.ffmpeg_status.setStyleSheet(f"color: {color};")
+        self.ffmpeg_status.setText(msg)
 
     def _update_quality_label(self, value: int) -> None:
         text = {0: "0 (la mejor)", 10: "10 (la menor)"}.get(value, str(value))
@@ -203,5 +233,5 @@ class SettingsDialog(QDialog):
             music_dir=self.music_dir.value() or self._original.music_dir,
             video_dir=self.video_dir.value() or self._original.video_dir,
             js_runtime=self.js_runtime.currentData(),
-            ffmpeg_location=self.ffmpeg.value(),
+            ffmpeg_location=clean_path(self.ffmpeg.value()),  # sin comillas ni ~
         ).validated()

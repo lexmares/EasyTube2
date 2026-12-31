@@ -41,3 +41,32 @@ def add_bundled_tools_to_path() -> Path | None:
             # al .exe se encuentran solas.
             _prepend_env("LD_LIBRARY_PATH", folder)
     return folder
+
+
+def clean_child_environment(env: dict[str, str]) -> dict[str, str]:
+    """Entorno para lanzar un programa que debe ser independiente de esta app
+    (reiniciar tras actualizar, abrir el instalador, notify-send…).
+
+    PyInstaller modifica el entorno de la app (variables internas, rutas de
+    bibliotecas) y los programas lanzados lo heredan. Si la app nueva hereda las
+    rutas del AppImage viejo, que desaparecen al cerrarlo, no encuentra su propio
+    FFmpeg ni Deno. Aquí se deshacen esos cambios.
+    """
+    clean = {k: v for k, v in env.items()
+             if not k.startswith("_PYI_") and k not in ("_MEIPASS2", "LD_LIBRARY_PATH_ORIG")}
+    # Forma oficial de PyInstaller de lanzar una instancia nueva e independiente
+    clean["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+
+    # Bibliotecas: volver a las del sistema (PyInstaller guarda el valor original)
+    original = env.get("LD_LIBRARY_PATH_ORIG")
+    if original:
+        clean["LD_LIBRARY_PATH"] = original
+    else:
+        clean.pop("LD_LIBRARY_PATH", None)
+
+    # PATH: quitar la carpeta de herramientas incluidas (de esta y de versiones previas)
+    bundled = bundled_bin_dir()
+    parts = [p for p in env.get("PATH", "").split(os.pathsep)
+             if p and p != str(bundled) and not p.replace("\\", "/").endswith("/_internal/bin")]
+    clean["PATH"] = os.pathsep.join(parts)
+    return clean
